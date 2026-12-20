@@ -1,0 +1,33 @@
+{
+  "id": "paragraphs",
+  "name": "Parágrafos (§)",
+  "version": "1",
+  "description": "Obras numeradas por parágrafos: «§ 43», o «43.» al principio del párrafo.",
+  "levels": [
+    {
+      "key": "para",
+      "label": "§",
+      "values": "arabic",
+      "resetOn": null
+    }
+  ],
+  "markers": [
+    {
+      "pattern": "§\\s*(?<para>\\d{1,4})",
+      "where": [
+        "margin",
+        "inline",
+        "lineStart",
+        "lineStartBare"
+      ]
+    },
+    {
+      "pattern": "(?<para>\\d{1,4})",
+      "where": [
+        "inline",
+        "lineStart",
+        "lineStartBare"
+      ]
+    }
+  ]
+}

@@ -4,20 +4,28 @@
   "description": "Mapa canónico de un PDF: de una posición en el PDF a su referencia canónica (II d. 3 n. 29, 327a, 1094a1).",
   "license": "MIT",
   "author": "José Pablo Iglesias",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/La-Borbolla-Editorial/acd.git"
+  },
   "type": "module",
+  "sideEffects": false,
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
   "exports": {
     ".": {
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
-    }
+    },
+    "./schemes/*.json": "./dist/schemes/*.json",
+    "./package.json": "./package.json"
   },
   "files": [
     "dist"
   ],
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
+    "prepare": "npm run build",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "predemo": "node scripts/copy-pdfjs.mjs",

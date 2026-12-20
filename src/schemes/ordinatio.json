@@ -1,0 +1,64 @@
+{
+  "id": "ordinatio",
+  "name": "Duns Escoto, Ordinatio",
+  "version": "1",
+  "description": "Duns Escoto, Ordinatio (ed. Vaticana): «II d. 3 p. 1 q. 1 n. 29». El número corre a través de partes y cuestiones y se reinicia con la distinción (hipótesis a confirmar con la edición).",
+  "levels": [
+    {
+      "key": "liber",
+      "values": [
+        "prol.",
+        "I",
+        "II",
+        "III",
+        "IV"
+      ]
+    },
+    {
+      "key": "dist",
+      "label": "d.",
+      "values": "arabic"
+    },
+    {
+      "key": "pars",
+      "label": "p.",
+      "values": "arabic"
+    },
+    {
+      "key": "q",
+      "label": "q.",
+      "values": "arabic"
+    },
+    {
+      "key": "n",
+      "label": "n.",
+      "values": "arabic",
+      "resetOn": "dist"
+    }
+  ],
+  "markers": [
+    {
+      "pattern": "(?:n\\.\\s*)?(?<n>\\d{1,4})",
+      "where": [
+        "margin",
+        "inline",
+        "lineStart",
+        "lineStartBare"
+      ]
+    }
+  ],
+  "headings": [
+    {
+      "level": "dist",
+      "pattern": "\\[?\\s*Distinct(?:io|ion)\\s+(?<dist>[\\dlI|!]{1,3}\\b|[IVXLivxl]{1,6}\\b|\\p{L}+)"
+    },
+    {
+      "level": "pars",
+      "pattern": "\\[?\\s*(?:Pars|Part)\\s+(?<pars>[\\dlI|!]{1,3}\\b|[IVXLivxl]{1,6}\\b|\\p{L}+)"
+    },
+    {
+      "level": "q",
+      "pattern": "\\[?\\s*(?:Quaestio(?:nes)?|Questions?)(?:\\s+(?<q>[\\dlI|!]{1,3}\\b|[IVXLivxl]{1,6}\\b|\\p{L}+))?"
+    }
+  ]
+}

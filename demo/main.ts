@@ -6,9 +6,9 @@ import './style.css'
 import * as pdfjs from 'pdfjs-dist'
 import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
 import {
-  acceptCandidates, addAnchor, anchorsOf, builtinSchemes, cite, createMap, detect, formatRef, fromPdfjs,
-  getScheme, parseRef, refAt, removeAnchor, suggestAt, updateAnchor, validateMap,
-  type Anchor, type Candidate, type CanonMap, type PageBox, type Position, type TextItem,
+  acceptCandidates, addAnchor, anchorsOf, builtinSchemes, cite, createMap, detectWithReport, formatRef, fromPdfjs,
+  getScheme, parseRef, prepareText, refAt, removeAnchor, suggestAt, updateAnchor, validateMap,
+  type Anchor, type Candidate, type CanonMap, type DetectReport, type Position, type PreparedText,
 } from 'acd'
 
 pdfjs.GlobalWorkerOptions.workerSrc = workerUrl
@@ -35,7 +35,8 @@ let map: CanonMap = createMap(builtinSchemes)
 let schemeId = 'ordinatio'
 let candidates: Candidate[] = []
 let marking = false
-let text: { boxes: PageBox[]; items: TextItem[] } | null = null
+let text: PreparedText | null = null
+let report: DetectReport | null = null
 let views: PageView[] = []
 
 // --- Abrir el PDF -------------------------------------------------------------
@@ -60,6 +61,7 @@ async function openPdf(data: ArrayBuffer, name: string): Promise<void> {
   map = loadStored() ?? createMap(builtinSchemes, { fingerprint: doc.fingerprints[0] ?? undefined, pages: doc.numPages })
   candidates = []
   text = null
+  report = null
   $('drop').hidden = true
   for (const id of ['detect', 'mark', 'save-map']) ($(id) as HTMLButtonElement).disabled = false
   await layoutPages()
@@ -177,12 +179,23 @@ function refresh(): void {
       : `${anchors.length} anclas en «${scheme.name}» (${manual} a mano, ${anchors.length - manual} detectadas). La detección busca desde la primera.`
   $('clear-anchors').hidden = anchors.length === 0
   // Candidatos
-  $('cand-section').hidden = candidates.length === 0 && !text
+  $('cand-section').hidden = candidates.length === 0 && !text && !report
   const ok = candidates.filter((c) => c.status === 'ok')
   const sus = candidates.filter((c) => c.status === 'suspicious')
   $('cand-summary').textContent = candidates.length
     ? `${ok.length} por revisar como seguras, ${sus.length} sospechosas.`
     : text ? 'Nada pendiente.' : ''
+  // Si no salió nada seguro, por qué; y si otro esquema encuentra marcas, ofrecerlo.
+  const why = $('cand-why')
+  why.innerHTML = ''
+  why.hidden = !report?.message
+  if (report?.message) {
+    why.append(report.message)
+    const other = report.otherSchemes?.[0]
+    if (other) {
+      why.append(' ', button(`Usar «${other.name}»`, () => { schemeId = other.id; schemeSel.value = other.id; candidates = []; report = null; void runDetect() }, 'small'))
+    }
+  }
   const list = $('cand-list')
   list.innerHTML = ''
   for (const c of [...sus, ...ok.filter((c) => c.confidence < 0.8)]) {
@@ -407,20 +420,21 @@ function setMarking(on: boolean): void {
 
 // --- Detección -----------------------------------------------------------------
 
-async function extractText(): Promise<{ boxes: PageBox[]; items: TextItem[] }> {
+async function extractText(): Promise<PreparedText> {
   if (text) return text
-  const boxes: PageBox[] = []
-  const items: TextItem[] = []
+  const boxes = []
+  const items = []
   const btn = $('detect')
   for (let n = 1; n <= doc!.numPages; n++) {
     btn.textContent = `Leyendo ${n}/${doc!.numPages}…`
     const page = await doc!.getPage(n)
-    const r = fromPdfjs(n, page.view, (await page.getTextContent()).items)
+    // Con el viewport, las hojas giradas (/Rotate) se leen derechas.
+    const r = fromPdfjs(n, page.view, (await page.getTextContent()).items, page.getViewport({ scale: 1 }))
     boxes.push(r.box)
     items.push(...r.items)
   }
   btn.textContent = 'Detectar'
-  text = { boxes, items }
+  text = prepareText(boxes, items)
   return text
 }
 
@@ -429,7 +443,13 @@ async function runDetect(): Promise<void> {
   ;($('detect') as HTMLButtonElement).disabled = true
   try {
     const t = await extractText()
-    candidates = detect(map, schemeId, t.boxes, t.items)
+    const r = detectWithReport(map, schemeId, t)
+    candidates = r.candidates
+    report = r.report
+  } catch (e) {
+    candidates = []
+    report = null
+    $('cand-summary').textContent = `La detección falló: ${(e as Error).message}`
   } finally {
     ;($('detect') as HTMLButtonElement).disabled = false
   }
@@ -471,7 +491,7 @@ async function loadMap(file: File): Promise<void> {
 const schemeSel = $('scheme') as HTMLSelectElement
 for (const s of builtinSchemes) schemeSel.append(new Option(s.name, s.id))
 schemeSel.value = schemeId
-schemeSel.addEventListener('change', () => { schemeId = schemeSel.value; candidates = []; refresh() })
+schemeSel.addEventListener('change', () => { schemeId = schemeSel.value; candidates = []; report = null; refresh() })
 
 $('open-pdf').addEventListener('change', async (e) => {
   const f = (e.target as HTMLInputElement).files?.[0]
