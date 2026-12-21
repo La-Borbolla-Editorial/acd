@@ -1,6 +1,6 @@
 # Cambios
 
-## Sin publicar
+## 0.2.0
 
 - Esquemas nuevos: `sententiae` (comentarios a las Sentencias), `summa`
   (Tomás, Summa theologiae), `kant-krv` (Crítica de la razón pura, A/B) y

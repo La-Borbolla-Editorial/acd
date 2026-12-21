@@ -1,6 +1,6 @@
 {
   "name": "acd",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Mapa canónico de un PDF: de una posición en el PDF a su referencia canónica (II d. 3 n. 29, 327a, 1094a1).",
   "license": "MIT",
   "author": "José Pablo Iglesias",
