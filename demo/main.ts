@@ -201,7 +201,7 @@ function refresh(): void {
   for (const c of [...sus, ...ok.filter((c) => c.confidence < 0.8)]) {
     const li = document.createElement('li')
     const label = document.createElement('span')
-    label.textContent = c.status === 'ok' ? formatRef(scheme, c.set) : `${c.found}${c.correction ? ` → ${formatRef(scheme, c.correction.set)}` : ''}`
+    label.textContent = c.status === 'ok' ? c.text : `${c.found}${c.correction ? ` → ${formatRef(scheme, c.correction.set)}` : ''}`
     label.style.color = c.status === 'ok' ? 'var(--ok)' : 'var(--sus)'
     const where = document.createElement('span')
     where.className = 'where'
@@ -327,7 +327,10 @@ function editor(pos: Position, o: { title: string; initial: string; save: (set: 
   const scheme = getScheme(map, schemeId)
   const input = document.createElement('input')
   input.value = o.initial
-  input.placeholder = { ordinatio: 'II d. 3 q. 1 n. 29', stephanus: 'I, 327a', bekker: 'I 1, 1094a1', paragraphs: '§ 43' }[scheme.id] ?? '…'
+  input.placeholder = {
+    ordinatio: 'II d. 3 q. 1 n. 29', sententiae: 'II d. 3 q. 1 a. 2', summa: 'I-II q. 90 a. 1', stephanus: 'I, 327a', bekker: 'I 1, 1094a1',
+    'kant-krv': 'A 51/B 75 (A — para vaciar A)', 'kant-aa': 'AA 4:421', paragraphs: '§ 43',
+  }[scheme.id] ?? '…'
   const err = document.createElement('p')
   err.className = 'err'
   const commit = (value: string) => {

@@ -1,0 +1,57 @@
+{
+  "id": "kant-krv",
+  "name": "Kant, Crítica de la razón pura (A/B)",
+  "version": "1",
+  "description": "Crítica de la razón pura por las dos ediciones: «A 51/B 75». Las dos páginas corren por separado; en un pasaje que solo está en una edición, se vacía la otra con un ancla («A —»).",
+  "levels": [
+    {
+      "key": "a",
+      "label": "A",
+      "values": "arabic",
+      "resetOn": null
+    },
+    {
+      "key": "b",
+      "label": "B",
+      "values": "arabic",
+      "resetOn": null,
+      "sep": "/"
+    }
+  ],
+  "markers": [
+    {
+      "pattern": "A\\s?(?<a>[1-9]\\d{0,2})\\s*[/|,;]?\\s*B\\s?(?<b>[1-9]\\d{0,2})",
+      "where": [
+        "margin",
+        "inline",
+        "lineStart",
+        "inlineParen"
+      ]
+    },
+    {
+      "pattern": "B\\s?(?<b>[1-9]\\d{0,2})\\s*[/|,;]?\\s*A\\s?(?<a>[1-9]\\d{0,2})",
+      "where": [
+        "margin",
+        "inline",
+        "lineStart",
+        "inlineParen"
+      ]
+    },
+    {
+      "pattern": "A\\s?(?<a>[1-9]\\d{0,2})",
+      "where": [
+        "margin",
+        "inline",
+        "inlineParen"
+      ]
+    },
+    {
+      "pattern": "B\\s?(?<b>[1-9]\\d{0,2})",
+      "where": [
+        "margin",
+        "inline",
+        "inlineParen"
+      ]
+    }
+  ]
+}

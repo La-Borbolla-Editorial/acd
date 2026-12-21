@@ -2,7 +2,7 @@
 
 import { getScheme } from './map.js'
 import type { Anchor, CanonMap, Position, Ref, RefPart, Scheme } from './types.js'
-import { normalizeValue, ordinal, valueAt } from './values.js'
+import { levelNormalize, levelOrdinal, valueAt } from './values.js'
 
 export function comparePos(a: Position, b: Position): number {
   return a.page - b.page || (a.column ?? 0) - (b.column ?? 0) || a.y - b.y
@@ -56,7 +56,9 @@ export function applySet(scheme: Scheme, state: Ref, set: Record<string, string>
     const r = resetter(scheme, i)
     if (l.key in set) {
       if (set[l.key] !== state[l.key]) affected.add(l.key)
-      out[l.key] = set[l.key]!
+      // Un valor vacío vacía el nivel (y reinicia los que dependen de él).
+      if (set[l.key] === '') { if (state[l.key] === undefined) affected.delete(l.key); delete out[l.key] }
+      else out[l.key] = set[l.key]!
     } else if (r !== null && affected.has(r)) {
       affected.add(l.key)
       delete out[l.key]
@@ -94,8 +96,8 @@ function interpolate(scheme: Scheme, cur: Ref, from: Position, nxt: Ref, to: Pos
     if (!l.interpolate || cur[l.key] === undefined || nxt[l.key] === undefined) return
     // Solo dentro del mismo contexto: todos los niveles superiores iguales.
     if (scheme.levels.slice(0, i).some((u) => cur[u.key] !== nxt[u.key])) return
-    const a = ordinal(l.values, cur[l.key]!)
-    const b = ordinal(l.values, nxt[l.key]!)
+    const a = levelOrdinal(l, cur[l.key]!)
+    const b = levelOrdinal(l, nxt[l.key]!)
     if (a === null || b === null || b <= a) return
     const v = valueAt(l.values, a + Math.floor(t * (b - a)))
     if (v !== null) out[l.key] = v
@@ -103,11 +105,11 @@ function interpolate(scheme: Scheme, cur: Ref, from: Position, nxt: Ref, to: Pos
   return out
 }
 
-/** Partes de la referencia en el orden del esquema. */
+/** Partes de la referencia en el orden del esquema. Un nivel vaciado (en el `set` de un ancla) se muestra «—». */
 export function refParts(scheme: Scheme, ref: Ref): RefPart[] {
   return scheme.levels
     .filter((l) => ref[l.key] !== undefined)
-    .map((l) => ({ key: l.key, ...(l.label ? { label: l.label } : {}), value: ref[l.key]! }))
+    .map((l) => ({ key: l.key, ...(l.label ? { label: l.label } : {}), value: ref[l.key] || '—' }))
 }
 
 function partText(scheme: Scheme, key: string, value: string, withLabel: boolean): string {
@@ -162,11 +164,15 @@ function escapeRe(s: string): string {
 }
 
 function valuePattern(l: Scheme['levels'][number]): string {
-  if (l.values === 'arabic') return String.raw`\d+`
-  if (l.values === 'roman' || l.values === 'ROMAN') return '[ivxlcdm]+'
-  if (l.values === 'text') return String.raw`\S+`
-  // Los más largos primero: «prol.» antes que «p».
-  return [...l.values].sort((a, b) => b.length - a.length).map(escapeRe).join('|')
+  // Los especiales, con el punto opcional: «q. un», «q. un.».
+  const special = Object.keys(l.special ?? {}).map((k) => escapeRe(k.replace(/\.$/, '')) + (k.endsWith('.') ? '\\.?' : ''))
+  // «—» o «-» vacía el nivel: «A — B 129».
+  const base = l.values === 'arabic' ? [String.raw`\d+`]
+    : l.values === 'roman' || l.values === 'ROMAN' ? ['[ivxlcdm]+']
+    : l.values === 'text' ? [String.raw`\S+`]
+    // Los más largos primero: «prol.» antes que «p».
+    : [...l.values].sort((a, b) => b.length - a.length).map(escapeRe)
+  return [...special, ...base, '[—–-]'].join('|')
 }
 
 /**
@@ -178,12 +184,14 @@ export function parseRef(scheme: Scheme, text: string): Record<string, string> |
   const parts = scheme.levels.map((l, i) => {
     const label = l.label ? `${escapeRe(l.label)}\\s*` : ''
     // Separador antes del nivel: «, » admite coma o espacio; «» o « », espacio opcional.
-    const sep = i === 0 ? '' : /\S/.test(l.sep ?? ' ') ? '\\s*[,;.]?\\s*' : '\\s*'
+    const own = (l.sep ?? ' ').trim()
+    const sep = i === 0 ? '' : own ? `\\s*(?:[,;.]|${escapeRe(own)})?\\s*` : '\\s*'
     // Un número sin rótulo seguido de un nivel separado debe terminar en un
     // límite: en «1094a1» el 1094 es la página, no el capítulo.
     const next = scheme.levels[i + 1]
     const ordered = l.values === 'arabic' || l.values === 'roman' || l.values === 'ROMAN'
-    const end = ordered && next && (next.sep ?? ' ') !== '' ? '(?=[\\s,;.]|$)' : ''
+    const nextOwn = (next?.sep ?? ' ').trim().replace(/[\]\\^-]/g, '\\$&')
+    const end = ordered && next && (next.sep ?? ' ') !== '' ? `(?=[\\s,;.${nextOwn}]|$)` : ''
     return `(?:${sep}${label}(?<${groupName(l.key)}>${valuePattern(l)})${end})?`
   })
   const re = new RegExp(`^\\s*${parts.join('')}\\s*$`, 'i')
@@ -193,7 +201,7 @@ export function parseRef(scheme: Scheme, text: string): Record<string, string> |
   for (const l of scheme.levels) {
     const v = m.groups[groupName(l.key)]
     if (v === undefined) continue
-    const n = normalizeValue(l.values, v)
+    const n = /^[—–-]$/.test(v) ? '' : levelNormalize(l, v)
     if (n === null) return null
     set[l.key] = n
   }

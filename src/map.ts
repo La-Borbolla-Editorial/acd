@@ -1,7 +1,7 @@
 // Crear, validar y modificar un mapa canónico.
 
-import { FORMAT, type Anchor, type CanonMap, type Position, type Scheme } from './types.js'
-import { isValid, normalizeValue } from './values.js'
+import { FORMAT, type Anchor, type CanonMap, type Level, type Position, type Scheme } from './types.js'
+import { levelNormalize, levelValid } from './values.js'
 
 export function createMap(schemes: Scheme[], pdf?: CanonMap['pdf']): CanonMap {
   return { format: FORMAT, ...(pdf ? { pdf } : {}), schemes, anchors: [] }
@@ -14,6 +14,11 @@ export function getScheme(map: Pick<CanonMap, 'schemes'>, id: string): Scheme {
 }
 
 const VALUE_KINDS = ['arabic', 'roman', 'ROMAN', 'text']
+
+function isValidKind(kind: unknown, v: string): boolean {
+  const known = (typeof kind === 'string' && VALUE_KINDS.includes(kind)) || Array.isArray(kind)
+  return known && levelValid({ values: kind as Level['values'] }, v)
+}
 
 /** Errores de un esquema, en castellano; lista vacía si es válido. */
 export function validateScheme(scheme: unknown): string[] {
@@ -40,6 +45,10 @@ export function validateScheme(scheme: unknown): string[] {
     if (l.resetOn && keys.indexOf(l.resetOn) < 0) errors.push(`«${name}.${l.key}» se reinicia con un nivel que no existe: «${l.resetOn}».`)
     else if (l.resetOn && keys.indexOf(l.resetOn) >= i) errors.push(`«${name}.${l.key}» solo puede reiniciarse con un nivel superior.`)
     if (l.interpolate && l.values === 'text') errors.push(`«${name}.${l.key}» no se puede interpolar: es texto libre.`)
+    for (const [k, v] of Object.entries(l.special ?? {})) {
+      if (!k.trim()) errors.push(`«${name}.${l.key}»: un valor especial está vacío.`)
+      if (typeof v !== 'string' || !isValidKind(l.values, v)) errors.push(`«${name}.${l.key}»: el especial «${k}» cuenta como «${String(v)}», que no es un valor del nivel.`)
+    }
   })
   const places = ['margin', 'inline', 'lineStart', 'inlineParen', 'lineStartBare']
   for (const mk of s.markers ?? []) {
@@ -54,6 +63,12 @@ export function validateScheme(scheme: unknown): string[] {
   for (const h of s.headings ?? []) {
     if (!keys.includes(h.level)) errors.push(`Un encabezado de «${name}» usa un nivel que no existe: «${h.level}».`)
     try { new RegExp(h.pattern, 'iu') } catch { errors.push(`Patrón de encabezado inválido en «${name}»: ${h.pattern}`) }
+    if (h.where !== undefined && h.where !== 'heading' && h.where !== 'paragraph') errors.push(`«${name}»: lugar de encabezado desconocido «${String(h.where)}».`)
+    for (const [k, v] of Object.entries(h.set ?? {})) {
+      const l = s.levels.find((x) => x?.key === k)
+      if (!l) errors.push(`Un encabezado de «${name}» fija un nivel que no existe: «${k}».`)
+      else if (!levelValid(l, v)) errors.push(`Un encabezado de «${name}» fija «${v}», que no es un valor de «${k}».`)
+    }
   }
   return errors
 }
@@ -94,7 +109,7 @@ export function validateMap(map: unknown): string[] {
     for (const [k, v] of Object.entries(a.set ?? {})) {
       const l = s.levels.find((x) => x.key === k)
       if (!l) errors.push(`${where}: nivel desconocido «${k}».`)
-      else if (!isValid(l.values, v)) errors.push(`${where}: «${v}» no es un valor válido de «${k}».`)
+      else if (v !== '' && !levelValid(l, v)) errors.push(`${where}: «${v}» no es un valor válido de «${k}».`)
     }
   })
   return errors
@@ -113,7 +128,7 @@ export function addAnchor(map: CanonMap, anchor: Omit<Anchor, 'id'> & { id?: str
   for (const [k, v] of Object.entries(anchor.set)) {
     const l = s.levels.find((x) => x.key === k)
     if (!l) throw new Error(`El esquema «${s.id}» no tiene el nivel «${k}».`)
-    const n = normalizeValue(l.values, v)
+    const n = v === '' ? '' : levelNormalize(l, v)
     if (n === null) throw new Error(`«${v}» no es un valor válido de «${k}».`)
     set[k] = n
   }

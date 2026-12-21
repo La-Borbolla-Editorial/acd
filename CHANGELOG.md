@@ -1,5 +1,21 @@
 # Cambios
 
+## Sin publicar
+
+- Esquemas nuevos: `sententiae` (comentarios a las Sentencias), `summa`
+  (Tomás, Summa theologiae), `kant-krv` (Crítica de la razón pura, A/B) y
+  `kant-aa` (Kant, edición de la Academia).
+- Lugar dentro del artículo escolástico (arg., s.c., co., ad), detectado por
+  las frases que abren cada parte (`Heading.where: "paragraph"`), en latín,
+  inglés y castellano. Los encabezados pueden fijar valores (`Heading.set`).
+- Valores especiales de un nivel (`Level.special`): «q. un.» cuenta como la 1.
+- Un valor vacío en un ancla vacía el nivel («A —»).
+- `parseRef` acepta el separador propio del nivel («A 51/B 75», «AA 4:421»).
+- «[B 75]» ya no se corrige como si fuera «[875]».
+- Un número suelto al principio de línea («29.») que no encaja en la
+  secuencia se omite en vez de proponerse como sospechoso (suelen ser
+  llamadas de nota).
+
 ## 0.1.0
 
 Primera versión con tag, la que instala Organon 0.10.0.

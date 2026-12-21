@@ -39,6 +39,12 @@ export interface Level {
    * niveles ordenados.
    */
   interpolate?: boolean
+  /**
+   * Valores fuera de la numeración que cuentan como uno de ella, para el
+   * orden y la secuencia: `{ "un.": "1" }` en la cuestión, porque «q. un.»
+   * (quaestio unica) ocupa el lugar de la 1. Se escriben tal cual en la cita.
+   */
+  special?: Record<string, string>
 }
 
 /**
@@ -77,6 +83,22 @@ export type MarkerPlace = 'margin' | 'inline' | 'lineStart' | 'inlineParen' | 'l
 export interface Heading {
   level: string
   pattern: string
+  /**
+   * Valores que fija siempre, además del grupo con nombre: «Prima Secundae»
+   * fija `{ pars: "I-II" }`; «Respondeo» fija `{ locus: "co." }`. Si fija el
+   * nivel `level`, no se infiere el siguiente.
+   */
+  set?: Record<string, string>
+  /**
+   * Dónde se busca:
+   * - `heading` (por omisión): una línea que parezca encabezado (letra más
+   *   grande o línea corta y centrada); sin distinguir mayúsculas.
+   * - `paragraph`: al principio de una línea del cuerpo, en letra del cuerpo,
+   *   con cualquier largo: las frases que abren las partes de un artículo
+   *   escolástico («Respondeo dicendum», «Ad primum», «Praeterea»).
+   *   Distingue mayúsculas, para no tomar una palabra a media frase.
+   */
+  where?: 'heading' | 'paragraph'
 }
 
 export interface Scheme {
@@ -105,7 +127,11 @@ export interface Position {
 export interface Anchor extends Position {
   id?: string
   scheme: string
-  /** Valores que fija esta ancla, por clave de nivel. */
+  /**
+   * Valores que fija esta ancla, por clave de nivel. Un valor vacío («»)
+   * vacía el nivel: en la Crítica de la razón pura, un pasaje que solo está
+   * en B no tiene página A.
+   */
   set: Record<string, string>
   origin: 'manual' | 'detected'
   /** Confianza de la detección, de 0 a 1. */

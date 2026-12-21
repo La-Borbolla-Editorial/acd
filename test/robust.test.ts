@@ -233,7 +233,9 @@ test('un PDF largo (600 hojas, miles de marcas) se detecta rápido', () => {
 
 test('esquemas como datos: los incluidos son válidos y uno inválido se explica', () => {
   for (const s of builtinSchemes) expect(validateScheme(s)).toEqual([])
-  expect(builtinSchemes.map((s) => [s.id, s.version])).toEqual([['ordinatio', '1'], ['stephanus', '1'], ['bekker', '1'], ['paragraphs', '1']])
+  expect(builtinSchemes.map((s) => [s.id, s.version])).toEqual([
+    ['ordinatio', '1'], ['sententiae', '1'], ['summa', '1'], ['stephanus', '1'], ['bekker', '1'], ['kant-krv', '1'], ['kant-aa', '1'], ['paragraphs', '1'],
+  ])
   // Un esquema propio, como llegaría en un JSON.
   const json = JSON.parse(JSON.stringify({ id: 'summa', name: 'Tomás, Summa', levels: [{ key: 'pars', values: ['I', 'I-II', 'II-II', 'III'] }, { key: 'q', label: 'q.', values: 'arabic' }, { key: 'a', label: 'a.', values: 'arabic' }], markers: [{ pattern: String.raw`a\.\s*(?<a>\d+)` }] }))
   expect(loadScheme(json).id).toBe('summa')

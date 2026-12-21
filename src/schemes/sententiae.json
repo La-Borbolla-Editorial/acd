@@ -1,0 +1,168 @@
+{
+  "id": "sententiae",
+  "name": "Escolástica, comentarios a las Sentencias",
+  "version": "1",
+  "description": "Comentarios a las Sentencias de Pedro Lombardo (Tomás, Buenaventura, Alberto…): «II d. 3 q. 1 a. 2 ad 3», «I d. 17 q. un. a. 1 co.». Libro, distinción, parte, cuestión, artículo, cuestiúncula y lugar del artículo (argumentos, sed contra, respuesta, respuestas a los argumentos).",
+  "levels": [
+    {
+      "key": "liber",
+      "values": [
+        "prol.",
+        "I",
+        "II",
+        "III",
+        "IV"
+      ]
+    },
+    {
+      "key": "dist",
+      "label": "d.",
+      "values": "arabic"
+    },
+    {
+      "key": "pars",
+      "label": "p.",
+      "values": "arabic"
+    },
+    {
+      "key": "q",
+      "label": "q.",
+      "values": "arabic",
+      "special": {
+        "un.": "1"
+      }
+    },
+    {
+      "key": "a",
+      "label": "a.",
+      "values": "arabic",
+      "special": {
+        "un.": "1"
+      }
+    },
+    {
+      "key": "qc",
+      "label": "qc.",
+      "values": "arabic"
+    },
+    {
+      "key": "locus",
+      "values": [
+        "arg.",
+        "s.c.",
+        "co.",
+        "ad"
+      ]
+    },
+    {
+      "key": "num",
+      "values": "arabic"
+    }
+  ],
+  "headings": [
+    {
+      "level": "liber",
+      "pattern": "\\[?\\s*(?:Liber|Libro|Book)\\s+(?<liber>[\\dlI|!]{1,3}\\b|[IVXLivxl]{1,6}\\b|\\p{L}+)"
+    },
+    {
+      "level": "liber",
+      "pattern": "(?:Scriptum\\s+super\\s+|Commentum\\s+in\\s+|In\\s+)(?<liber>[\\dlI|!]{1,3}\\b|[IVXLivxl]{1,6}\\b|\\p{L}+)\\s+(?:librum\\s+)?Sent"
+    },
+    {
+      "level": "dist",
+      "pattern": "\\[?\\s*(?:Distinctio|Distinction|Distinción|Distincion|Dist\\.)\\s+(?<dist>[\\dlI|!]{1,3}\\b|[IVXLivxl]{1,6}\\b|\\p{L}+)"
+    },
+    {
+      "level": "pars",
+      "pattern": "\\[?\\s*(?:Pars|Part|Parte)\\s+(?<pars>[\\dlI|!]{1,3}\\b|[IVXLivxl]{1,6}\\b|\\p{L}+)"
+    },
+    {
+      "level": "pars",
+      "pattern": "(?<pars>\\p{L}+)\\s+(?:pars|parte|part)\\b"
+    },
+    {
+      "level": "q",
+      "pattern": "\\[?\\s*(?:Quaestio|Question|Cuestión|Cuestion|Qu\\.|Q\\.)\\s+(?<q>un(?=ica)|ún(?=ica)|[\\dlI|!]{1,3}\\b|[IVXLivxl]{1,6}\\b|\\p{L}+)"
+    },
+    {
+      "level": "a",
+      "pattern": "\\[?\\s*(?:Articulus|Article|Artículo|Articulo|Art\\.)\\s+(?<a>un(?=icus)|ún(?=ico)|[\\dlI|!]{1,3}\\b|[IVXLivxl]{1,6}\\b|\\p{L}+)"
+    },
+    {
+      "level": "qc",
+      "pattern": "\\[?\\s*(?:Quaestiuncula|Subquestion|Subcuestión|Qc\\.)\\s+(?<qc>[\\dlI|!]{1,3}\\b|[IVXLivxl]{1,6}\\b|\\p{L}+)"
+    },
+    {
+      "level": "a",
+      "where": "paragraph",
+      "pattern": "Ad\\s+(?<a>\\p{L}+)\\s+sic\\s+proceditur",
+      "set": {
+        "locus": "arg.",
+        "num": "1"
+      }
+    },
+    {
+      "level": "num",
+      "where": "paragraph",
+      "pattern": "(?:Videtur|Videntur|Parece\\s+que|Objeciones|It\\s+would\\s+seem)\\b",
+      "set": {
+        "locus": "arg.",
+        "num": "1"
+      }
+    },
+    {
+      "level": "num",
+      "where": "paragraph",
+      "pattern": "(?:Objection|Objeción|Obj\\.)\\s+(?<num>\\d{1,2})",
+      "set": {
+        "locus": "arg."
+      }
+    },
+    {
+      "level": "num",
+      "where": "paragraph",
+      "pattern": "(?:Sed\\s+contra|In\\s+contrarium|On\\s+the\\s+contrary|En\\s+cambio|Pero\\s+en\\s+contra|Contra\\s+esto)\\b",
+      "set": {
+        "locus": "s.c.",
+        "num": "1"
+      }
+    },
+    {
+      "level": "num",
+      "where": "paragraph",
+      "pattern": "(?:Praeterea|Item|Further)\\b"
+    },
+    {
+      "level": "locus",
+      "where": "paragraph",
+      "pattern": "(?:Respondeo|Responsio|Solutio|I\\s+answer\\s+that|Respondo|Solución)\\b",
+      "set": {
+        "locus": "co."
+      }
+    },
+    {
+      "level": "num",
+      "where": "paragraph",
+      "pattern": "Ad\\s+(?<num>\\p{L}+|\\d{1,2})\\b(?!\\s+sic\\s+proceditur)",
+      "set": {
+        "locus": "ad"
+      }
+    },
+    {
+      "level": "num",
+      "where": "paragraph",
+      "pattern": "(?:Reply\\s+(?:to\\s+)?Obj(?:ection|\\.)\\s*|Respuesta\\s+a\\s+la\\s+objeción\\s+)(?<num>\\d{1,2})",
+      "set": {
+        "locus": "ad"
+      }
+    },
+    {
+      "level": "num",
+      "where": "paragraph",
+      "pattern": "A\\s+la\\s+(?<num>\\p{L}+)\\s+(?:hay\\s+que|se\\s+ha\\s+de|debe)",
+      "set": {
+        "locus": "ad"
+      }
+    }
+  ]
+}

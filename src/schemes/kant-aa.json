@@ -1,0 +1,51 @@
+{
+  "id": "kant-aa",
+  "name": "Kant, Akademie-Ausgabe",
+  "version": "1",
+  "description": "Kant por la edición de la Academia: «AA 4:421», con línea opcional, «AA 4:421.12». El tomo se fija con un ancla al principio; las páginas suelen ir al margen («421», «4:421», «[AA 421]»).",
+  "levels": [
+    {
+      "key": "band",
+      "label": "AA",
+      "values": "arabic"
+    },
+    {
+      "key": "page",
+      "values": "arabic",
+      "sep": ":"
+    },
+    {
+      "key": "line",
+      "values": "arabic",
+      "sep": ".",
+      "interpolate": true
+    }
+  ],
+  "markers": [
+    {
+      "pattern": "(?:AA\\s*)?(?<band>[IVX]{1,5}|[1-9]\\d?)\\s*[:,]\\s*(?<page>[1-9]\\d{0,2})",
+      "where": [
+        "margin",
+        "inline",
+        "lineStart",
+        "inlineParen"
+      ]
+    },
+    {
+      "pattern": "AA\\s*(?<page>[1-9]\\d{0,2})",
+      "where": [
+        "margin",
+        "inline",
+        "lineStart",
+        "inlineParen"
+      ]
+    },
+    {
+      "pattern": "(?<page>[1-9]\\d{0,2})",
+      "where": [
+        "margin",
+        "inline"
+      ]
+    }
+  ]
+}

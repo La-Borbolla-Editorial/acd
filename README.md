@@ -16,6 +16,9 @@ no depende de él ni de ningún lector de PDF.
 - **Ancla**: «desde este punto del PDF (hoja, altura) rige este valor». Solo
   dice lo que cambia; lo demás se hereda del ancla anterior. Si cambia un nivel
   superior, los inferiores se reinician según `resetOn`.
+- **Vaciar un nivel**: un valor vacío en el ancla (al escribir, «—»)
+  quita ese nivel desde ahí: en la *Crítica de la razón pura*, «A —» en un
+  pasaje que solo está en B.
 - **Fin del texto**: un ancla con `stop: true` dice «desde aquí no rige nada»
   (notas, índices) hasta el ancla siguiente.
 - **Interpolación**: los niveles con `interpolate` (líneas de Bekker o de
@@ -143,10 +146,41 @@ cite(mapa, 'ordinatio', { page: 37, y: 0.5 }, { page: 38, y: 0.6 })?.text // «I
 
 ## Esquemas incluidos
 
-`ordinatio` (Escoto), `stephanus` (Platón: libro opcional y línea opcional,
-«II, 368a»), `bekker` (Aristóteles: libro y capítulo opcionales, «IV 2,
-1003a33») y `paragraphs` (§). Los encabezados de libro y capítulo se reconocen
-también con el número en palabras («Libro segundo», «Chapter Four»).
+| Esquema | Obras | Cita |
+| --- | --- | --- |
+| `ordinatio` | Escoto, *Ordinatio* (ed. Vaticana) | «II d. 3 p. 1 q. 1 n. 29» |
+| `sententiae` | Comentarios a las *Sentencias* de Pedro Lombardo | «II d. 3 q. 1 a. 2 ad 3», «I d. 17 q. un. a. 1 co.» |
+| `summa` | Tomás de Aquino, *Summa theologiae* | «I-II q. 90 a. 4 ad 2», «II-II q. 23 a. 1 s.c. 1» |
+| `stephanus` | Platón | «327a», «327a3», «II, 368a» |
+| `bekker` | Aristóteles | «1094a1», «IV 2, 1003a33» |
+| `kant-krv` | Kant, *Crítica de la razón pura*, ediciones A y B | «A 51/B 75», «B 129» |
+| `kant-aa` | Kant, edición de la Academia | «AA 4:421», «AA 4:421.12» |
+| `paragraphs` | Parágrafos | «§ 43» |
+
+Los encabezados de libro, distinción, cuestión, artículo o capítulo se
+reconocen también con el número en romanos o en palabras («Libro segundo»,
+«Quaestio unica», «Chapter Four»).
+
+**Escolásticos.** `sententiae` y `summa` llegan hasta el lugar dentro del
+artículo: argumentos (`arg. 1`), *sed contra* (`s.c. 1`), respuesta (`co.`) y
+respuestas a los argumentos (`ad 1`). Se detectan por las frases que abren
+cada parte, al principio de una línea y con mayúscula: «Videtur quod»,
+«Praeterea» (el argumento siguiente), «Sed contra», «Respondeo dicendum», «Ad
+primum»; en inglés, «Objection 1», «On the contrary», «I answer that», «Reply
+to Objection 1»; en castellano, «Parece que», «En cambio», «Respondo», «A la
+primera hay que decir». En la *Summa*, «Ad secundum sic proceditur» abre el
+artículo 2. «q. un.» y «a. un.» son valores especiales (`special`) que cuentan
+como la 1. `sententiae` sigue el orden de Tomás (cuestión > artículo >
+cuestiúncula); Buenaventura, que pone el artículo antes que la cuestión,
+necesita su propio esquema.
+
+**Kant.** En `kant-krv` las páginas A y B corren por separado: un ancla puede
+fijar una, la otra o las dos, y se detectan en el margen o entre corchetes
+(«A 51», «B 75», «A 52/B 76», «[B 77]»). Donde el texto es solo de una edición
+(la deducción de B, los paralogismos de A), se vacía la otra con «A —» o «B —».
+En `kant-aa` el tomo se fija a mano al principio y las páginas se detectan al
+margen («421», «4:421») o entre corchetes («[AA 423]»); las líneas no se
+detectan (los números de línea del margen se confundirían con páginas).
 
 Los esquemas son **datos, no código**: cada uno es un JSON en `src/schemes/`
 con `id`, `name`, `version` y `description`, y el paquete los exporta también
@@ -182,7 +216,10 @@ npm compila el paquete al instalarlo (`prepare`), así que no hace falta subir
 ## Pendiente
 
 - Confirmar con la edición Vaticana que el número de la *Ordinatio* se reinicia
-  con la distinción, y cómo tratar «q. un.».
+  con la distinción; «q. un.» ya existe como valor especial y se puede llevar
+  allí.
+- Probar `sententiae`, `summa` y los de Kant con PDFs reales (hasta ahora,
+  solo hojas sintéticas).
 - Libros de la *Metafísica* con letras griegas (Α, α, Β…): hoy, un esquema
   propio con esos valores.
 - Hojas a dos columnas: reconocidas, pero sin probar con un PDF real.

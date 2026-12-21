@@ -65,6 +65,7 @@ test.skipIf(!existsSync(REPUBLICA))('República (Stephanus, libros, estudio intr
   const missing = Array.from({ length: 621 - 327 + 1 }, (_, i) => 327 + i).filter((p) => !pages.has(p))
   expect(missing).toEqual([355, 356, 384, 385, 418, 446, 447, 448, 481, 482, 483, 512, 513, 542, 570, 593, 594])
   expect(ok.at(-1)!.text).toBe('X, 621d')
-  // La única sospechosa: una letra suelta en las notas, lejos del final del texto.
-  expect(c.filter((x) => x.status === 'suspicious').map((x) => [x.page, x.found])).toEqual([[586, 'e']])
+  // Ninguna sospechosa: la letra suelta de las notas (hoja 586), aislada lejos
+  // del final del texto, ni se propone.
+  expect(c.filter((x) => x.status === 'suspicious')).toEqual([])
 }, 120_000)

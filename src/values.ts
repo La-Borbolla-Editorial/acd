@@ -1,6 +1,6 @@
 // Valores de un nivel: orden, primero y siguiente.
 
-import type { ValueKind } from './types.js'
+import type { Level, ValueKind } from './types.js'
 
 const ROMAN: [number, string][] = [
   [1000, 'm'], [900, 'cm'], [500, 'd'], [400, 'cd'], [100, 'c'], [90, 'xc'],
@@ -69,6 +69,49 @@ export function normalizeValue(kind: ValueKind, value: string): string | null {
   return o === null ? null : valueAt(kind, o)
 }
 
+// Valores de un nivel con sus especiales («q. un.» cuenta como la 1).
+
+type LevelValues = Pick<Level, 'values' | 'special'>
+
+function loose(s: string): string {
+  return s.normalize('NFD').replace(/\p{M}/gu, '').replace(/\./g, '').trim().toLowerCase()
+}
+
+/** El especial que se escribió, con o sin punto ni acento («un», «ún» → «un.»), o `null`. */
+function specialOf(l: LevelValues, value: string): string | null {
+  if (!l.special) return null
+  const v = loose(value)
+  return Object.keys(l.special).find((k) => loose(k) === v) ?? null
+}
+
+/** Posición del valor en el orden del nivel, contando los especiales. */
+export function levelOrdinal(l: LevelValues, value: string): number | null {
+  const s = l.special?.[value]
+  return ordinal(l.values, s ?? value)
+}
+
+/** Normaliza un valor del nivel, contando los especiales. */
+export function levelNormalize(l: LevelValues, value: string): string | null {
+  return specialOf(l, value) ?? normalizeValue(l.values, value)
+}
+
+export function levelValid(l: LevelValues, value: string): boolean {
+  return (l.special !== undefined && value in l.special) || isValid(l.values, value)
+}
+
+/**
+ * Número leído en un encabezado (cifras, romanos o palabras) como valor del
+ * nivel: «II», «secundus», «2» → «II» en una lista de romanos.
+ */
+export function numberAsValue(l: LevelValues, v: string): string | null {
+  const kind = l.values
+  if (kind === 'text') return null
+  const r = (kind !== 'roman' && kind !== 'ROMAN' ? fromRoman(v) : null) ?? wordNumber(v) ?? (/^\d+$/.test(v) ? Number(v) : null)
+  if (r === null) return null
+  if (!Array.isArray(kind)) return valueAt(kind, r)
+  return normalizeValue(kind, toRoman(r).toUpperCase()) ?? normalizeValue(kind, String(r))
+}
+
 // Números escritos en palabras, como aparecen en encabezados: «Libro segundo»,
 // «Book Two», «Distinctio tertia». Castellano, inglés y latín, del 1 al 20.
 const WORDS: Record<string, number> = {}
@@ -77,14 +120,14 @@ words(1, 'primero', 'primer', 'primera', 'uno', 'una', 'one', 'first', 'primus',
 words(2, 'segundo', 'segunda', 'dos', 'two', 'second', 'secundus', 'secunda', 'secundum', 'duo')
 words(3, 'tercero', 'tercer', 'tercera', 'tres', 'three', 'third', 'tertius', 'tertia', 'tertium')
 words(4, 'cuarto', 'cuarta', 'cuatro', 'four', 'fourth', 'quartus', 'quarta', 'quartum', 'quattuor')
-words(5, 'quinto', 'quinta', 'cinco', 'five', 'fifth', 'quintus', 'quinque')
-words(6, 'sexto', 'sexta', 'seis', 'six', 'sixth', 'sextus', 'sex')
-words(7, 'séptimo', 'septimo', 'séptima', 'septima', 'siete', 'seven', 'seventh', 'septimus', 'septem')
-words(8, 'octavo', 'octava', 'ocho', 'eight', 'eighth', 'octavus', 'octo')
-words(9, 'noveno', 'novena', 'nono', 'nueve', 'nine', 'ninth', 'nonus', 'nona', 'novem')
-words(10, 'décimo', 'decimo', 'décima', 'decima', 'diez', 'ten', 'tenth', 'decimus', 'decem')
-words(11, 'undécimo', 'undecimo', 'decimoprimero', 'once', 'eleven', 'eleventh', 'undecimus', 'undecima')
-words(12, 'duodécimo', 'duodecimo', 'decimosegundo', 'doce', 'twelve', 'twelfth', 'duodecimus', 'duodecima')
+words(5, 'quinto', 'quinta', 'cinco', 'five', 'fifth', 'quintus', 'quintum', 'quinque')
+words(6, 'sexto', 'sexta', 'seis', 'six', 'sixth', 'sextus', 'sextum', 'sex')
+words(7, 'séptimo', 'septimo', 'séptima', 'septima', 'siete', 'seven', 'seventh', 'septimus', 'septimum', 'septem')
+words(8, 'octavo', 'octava', 'ocho', 'eight', 'eighth', 'octavus', 'octavum', 'octo')
+words(9, 'noveno', 'novena', 'nono', 'nueve', 'nine', 'ninth', 'nonus', 'nona', 'nonum', 'novem')
+words(10, 'décimo', 'decimo', 'décima', 'decima', 'diez', 'ten', 'tenth', 'decimus', 'decimum', 'decem')
+words(11, 'undécimo', 'undecimo', 'decimoprimero', 'once', 'eleven', 'eleventh', 'undecimus', 'undecima', 'undecimum')
+words(12, 'duodécimo', 'duodecimo', 'decimosegundo', 'doce', 'twelve', 'twelfth', 'duodecimus', 'duodecima', 'duodecimum')
 words(13, 'decimotercero', 'trece', 'thirteen', 'thirteenth', 'tertius decimus')
 words(14, 'decimocuarto', 'catorce', 'fourteen', 'fourteenth')
 words(15, 'decimoquinto', 'quince', 'fifteen', 'fifteenth')

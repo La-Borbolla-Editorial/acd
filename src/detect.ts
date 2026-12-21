@@ -7,8 +7,8 @@
 import { getScheme } from './map.js'
 import { SAME_LINE, anchorsOf, shadows, applySet, comparePos, formatRef, refAt } from './resolve.js'
 import { groupLines, layoutPages, pageLayout, type Column, type PageLayout, type Segment } from './layout.js'
-import type { Anchor, CanonMap, MarkerPlace, Position, Ref, Scheme } from './types.js'
-import { firstValue, fromRoman, nextValue, normalizeValue, ordinal, valueAt, wordNumber } from './values.js'
+import type { Anchor, CanonMap, Heading, MarkerPlace, Position, Ref, Scheme } from './types.js'
+import { firstValue, levelNormalize, levelOrdinal, nextValue, numberAsValue, valueAt } from './values.js'
 
 /** Fragmento de texto. Coordenadas en unidades del PDF, con origen ARRIBA a la izquierda. */
 export interface TextItem {
@@ -88,6 +88,14 @@ interface Raw {
   found: string
   /** Encabezado sin número legible: el nivel toma el valor siguiente al vigente. */
   infer?: string
+  /**
+   * Pista débil (un número suelto, «29.»): solo cuenta si encaja en la
+   * secuencia; si no, se omite en vez de proponerla como sospechosa (suelen
+   * ser llamadas de nota).
+   */
+  weak?: boolean
+  /** Frase de principio de párrafo («Praeterea»): solo sigue una numeración que ya corre. */
+  paragraph?: boolean
 }
 
 /**
@@ -101,6 +109,8 @@ export function fixOcrDigits(s: string): string {
   // de un carácter hace falta algún dígito; solo, únicamente lo que parece un 1.
   let out = s.replace(/([[(])(\s*[\dlIO|![EBSo](?:\s?[\dlIO|![EBSo]){0,3}\s*)([\])])/g, (m, a: string, g: string, b: string) => {
     const t = g.trim()
+    // «[B 75]» (Kant, edición B) es un rótulo, no un 8 mal leído.
+    if (/^[EBS]\s?\d+$/.test(t)) return m
     return /\d/.test(t) || /^[lI|!]$/.test(t) ? a + fix(t) + b : m
   })
   // Fragmento entero (marca marginal): «l2».
@@ -115,13 +125,9 @@ function setFrom(scheme: Scheme, groups: Record<string, string | undefined>): Re
     if (v === undefined) continue
     const l = scheme.levels.find((x) => x.key === k)
     if (!l) continue
-    let n = normalizeValue(l.values, fixOcrDigits(v))
     // En un encabezado el número puede venir en romanos («QUAESTIO II») o en
-    // palabras («Libro segundo»).
-    if (n === null && (l.values === 'arabic' || l.values === 'roman' || l.values === 'ROMAN')) {
-      const r = (l.values === 'arabic' ? fromRoman(v) : null) ?? wordNumber(v) ?? (/^\d+$/.test(v) ? Number(v) : null)
-      n = r === null ? null : valueAt(l.values, r)
-    }
+    // palabras («Libro segundo», «Ad tertium»).
+    const n = levelNormalize(l, fixOcrDigits(v)) ?? numberAsValue(l, v)
     if (n === null) return null
     set[k] = n
   }
@@ -198,7 +204,7 @@ function placeOf(s: Segment, cols: Column[], gap: number): { column: number; mar
 
 function findRaw(scheme: Scheme, layouts: PageLayout[], o: Required<DetectOptions>): Raw[] {
   const markers = compileMarkers(scheme)
-  const headings = (scheme.headings ?? []).map((h) => ({ level: h.level, re: new RegExp(`^(?:${h.pattern})`, 'iu') }))
+  const headings = (scheme.headings ?? []).map((h) => ({ ...h, re: new RegExp(`^(?:${h.pattern})`, h.where === 'paragraph' ? 'u' : 'iu') }))
   const out: Raw[] = []
   for (const L of layouts) {
     const box = L.box
@@ -243,7 +249,7 @@ function findRaw(scheme: Scheme, layouts: PageLayout[], o: Required<DetectOption
               if (hit && re === m.startBare && !hit.groups?.acdPunct && /^[\d\s]+$/.test(hit[0])) continue
               const set = hit?.groups && setFrom(scheme, hit.groups)
               if (hit && set) {
-                out.push({ page: box.page, y, x: seg.x, ...col(place.column), set, where: 'lineStart', found: original.slice(0, hit[0].length) })
+                out.push({ page: box.page, y, x: seg.x, ...col(place.column), set, where: 'lineStart', found: original.slice(0, hit[0].length), ...(re === m.startBare ? { weak: true } : {}) })
                 startLen = hit[0].length
                 break
               }
@@ -276,7 +282,7 @@ function findRaw(scheme: Scheme, layouts: PageLayout[], o: Required<DetectOption
  * (en su columna o en la hoja), que empiezan con el patrón de un encabezado
  * del esquema.
  */
-function findHeadings(scheme: Scheme, headings: { level: string; re: RegExp }[], L: PageLayout, o: Required<DetectOptions>): Raw[] {
+function findHeadings(scheme: Scheme, headings: (Heading & { re: RegExp })[], L: PageLayout, o: Required<DetectOptions>): Raw[] {
   const out: Raw[] = []
   const cols = L.columns!
   const whole: Column = { left: cols[0]!.left, right: cols[cols.length - 1]!.right }
@@ -293,7 +299,6 @@ function findHeadings(scheme: Scheme, headings: { level: string; re: RegExp }[],
     }
     for (const [column, segs] of groups) {
       const text = segs.map((s) => s.text).join(' ').trim()
-      if (text.length > 80) continue
       const x = Math.min(...segs.map((s) => s.x))
       const width = Math.max(...segs.map((s) => s.x + s.width)) - x
       const height = Math.max(...segs.map((s) => s.height))
@@ -302,18 +307,25 @@ function findHeadings(scheme: Scheme, headings: { level: string; re: RegExp }[],
         const w = c.right - c.left
         return width < w * 0.7 && Math.abs(x + width / 2 - (c.left + c.right) / 2) < w * 0.1
       }
-      if (!big && !centeredIn(cols[column]!) && !centeredIn(whole)) continue
+      const looksHeading = text.length <= 80 && (big || centeredIn(cols[column]!) || centeredIn(whole))
+      // Principio de párrafo: el borde izquierdo de la columna o su sangría, en letra del cuerpo.
+      const c = cols[column]!
+      const atStart = x <= c.left + Math.max(40, 0.12 * (c.right - c.left)) && height >= L.bodyHeight * 0.85 && !big
+      if (!looksHeading && !atStart) continue
       for (const h of headings) {
+        if (h.where === 'paragraph' ? !atStart : !looksHeading) continue
         const hit = h.re.exec(text)
         if (!hit) continue
-        const value = hit.groups?.[h.level]
-        const set = value === undefined ? {} : setFrom(scheme, { [h.level]: value })
-        // Una palabra que no es un número («Libro de los muertos») no es encabezado.
-        if (value !== undefined && !set && /^\p{L}+$/u.test(value)) continue
+        const groups = Object.fromEntries(Object.entries(hit.groups ?? {}).filter(([, v]) => v !== undefined))
+        const found = Object.keys(groups).length ? setFrom(scheme, groups) : {}
+        // Una palabra que no es un número («Libro de los muertos», «A la luz») no es encabezado.
+        if (!found && Object.values(groups).every((v) => /^\p{L}+$/u.test(v!))) continue
+        const set = { ...h.set, ...found }
         // Un número ilegible no descarta el encabezado: se infiere el siguiente.
         out.push({
-          page: L.box.page, y: line.y / L.box.height, x, column, set: set ?? {}, where: 'heading', found: hit[0].trim(),
-          ...(set && Object.keys(set).length ? {} : { infer: h.level }),
+          page: L.box.page, y: line.y / L.box.height, x, column, set, where: 'heading', found: hit[0].trim(),
+          ...(h.level in set ? {} : { infer: h.level }),
+          ...(h.where === 'paragraph' ? { paragraph: true } : {}),
         })
         break
       }
@@ -324,7 +336,7 @@ function findHeadings(scheme: Scheme, headings: { level: string; re: RegExp }[],
 
 /** Clave comparable de una referencia: el orden de cada nivel (−1 si no tiene valor). */
 function key(scheme: Scheme, ref: Ref): number[] {
-  return scheme.levels.map((l) => (ref[l.key] === undefined ? -1 : (ordinal(l.values, ref[l.key]!) ?? -1)))
+  return scheme.levels.map((l) => (ref[l.key] === undefined ? -1 : (levelOrdinal(l, ref[l.key]!) ?? -1)))
 }
 
 function cmpKey(a: number[], b: number[]): number {
@@ -517,7 +529,8 @@ function sequence(
       tentative.push([])
       bounds.push({ low: k, high: null })
     } else {
-      if (e.raw.infer) e.raw.set = inferNext(scheme, state, e.raw.infer)
+      // Lo que el encabezado fija va primero: «Praeterea» tras «Sed contra» sigue la numeración de s.c.
+      if (e.raw.infer) e.raw.set = { ...e.raw.set, ...inferNext(scheme, applySet(scheme, state, e.raw.set), e.raw.infer, !!e.raw.paragraph) }
       const ref = applySet(scheme, state, e.raw.set)
       const same = cmpKey(key(scheme, ref), key(scheme, state)) === 0
       // Lo que ya dice un ancla, o un encabezado que repite otro («Questions 5 and 6» … «Question 5»), sobra.
@@ -567,6 +580,7 @@ function sequence(
     const r = e.raw
     const ref = applySet(scheme, state, r.set)
     const ok = accepted.has(e.idx)
+    if (!ok && r.weak) continue
     let confidence = 0.2
     before.push(state)
     if (ok) {
@@ -624,8 +638,8 @@ function expectedBetween(scheme: Scheme, prev: Ref, next: Ref): Candidate['corre
   const r = l.resetOn !== undefined ? l.resetOn : d > 0 ? scheme.levels[d - 1]!.key : null
   const upto = r === null ? -1 : scheme.levels.findIndex((u) => u.key === r)
   if (scheme.levels.slice(0, upto + 1).some((u) => prev[u.key] !== next[u.key]) || next[l.key] === undefined) return undefined
-  const a = ordinal(l.values, prev[l.key]!)
-  const b = ordinal(l.values, next[l.key]!)
+  const a = levelOrdinal(l, prev[l.key]!)
+  const b = levelOrdinal(l, next[l.key]!)
   if (a === null || b === null || b - a !== 2) return undefined
   const v = valueAt(l.values, a + 1)
   if (v === null) return undefined
@@ -649,10 +663,13 @@ function inText(fixed: Anchor[], r: Raw): boolean {
 }
 
 /** Valor siguiente del nivel, o el primero si no tiene. */
-function inferNext(scheme: Scheme, state: Ref, levelKey: string): Record<string, string> {
+function inferNext(scheme: Scheme, state: Ref, levelKey: string, needCurrent = false): Record<string, string> {
   const l = scheme.levels.find((x) => x.key === levelKey)
   if (!l) return {}
   const cur = state[levelKey]
+  // Una frase («Praeterea», «Further») solo sigue una numeración que ya corre:
+  // en la respuesta del artículo no hay argumentos que contar.
+  if (needCurrent && cur === undefined) return {}
   const v = cur === undefined ? firstValue(l.values) : nextValue(l.values, cur)?.value
   return v ? { [levelKey]: v } : {}
 }
