@@ -5,7 +5,8 @@
 // coordenadas (ver `pdfjs.ts` para obtenerlos de pdf.js).
 
 import { getScheme } from './map.js'
-import { anchorsOf, applySet, comparePos, formatRef, refAt } from './resolve.js'
+import { SAME_LINE, anchorsOf, shadows, applySet, comparePos, formatRef, refAt } from './resolve.js'
+import { groupLines, layoutPages, pageLayout, type Column, type PageLayout, type Segment } from './layout.js'
 import type { Anchor, CanonMap, MarkerPlace, Position, Ref, Scheme } from './types.js'
 import { firstValue, fromRoman, nextValue, normalizeValue, ordinal, valueAt, wordNumber } from './values.js'
 
@@ -47,12 +48,15 @@ export interface DetectOptions {
   maxPageGap?: number
 }
 
+export type FoundPlace = 'margin' | 'inline' | 'lineStart' | 'heading'
+
 export interface Candidate extends Anchor {
   origin: 'detected'
   confidence: number
   /** `suspicious`: rompe la secuencia; hay que revisarla antes de aceptarla. */
   status: 'ok' | 'suspicious'
-  where: MarkerPlace | 'heading'
+  /** Dónde se encontró: en el margen, dentro del texto (corchetes o paréntesis), al principio de línea o en un encabezado. */
+  where: FoundPlace
   /** Texto encontrado en el PDF. */
   found: string
   /** En una marca sospechosa: el valor que debería ir ahí, si el hueco lo deja claro. */
@@ -62,28 +66,25 @@ export interface Candidate extends Anchor {
   text: string
 }
 
-const DEFAULTS: Required<DetectOptions> = { headerBand: 0.06, footerBand: 0.06, minBodyChars: 20, marginGap: 4, wholeDocument: false, maxPageGap: 20 }
-
-function quantile(xs: number[], q: number): number {
-  const s = [...xs].sort((a, b) => a - b)
-  return s[Math.min(s.length - 1, Math.max(0, Math.floor(q * (s.length - 1))))]!
-}
+const DEFAULTS: Required<DetectOptions> = { headerBand: 0.06, footerBand: 0.06, minBodyChars: 20, marginGap: 2, wholeDocument: false, maxPageGap: 20 }
 
 /** Bordes izquierdo y derecho del cuerpo del texto de una hoja, o `null` si no hay cuerpo. */
 export function bodyColumn(items: TextItem[], minChars: number): { left: number; right: number } | null {
-  const lines = items.filter((it) => it.str.trim().length >= minChars)
-  if (lines.length < 3) return null
-  // La mayoría de las líneas empiezan en el margen izquierdo y llegan al derecho;
-  // las sangrías y los finales de párrafo quedan por dentro.
-  return { left: quantile(lines.map((l) => l.x), 0.2), right: quantile(lines.map((l) => l.x + l.width), 0.8) }
+  const page = items[0]?.page ?? 1
+  const width = Math.max(0, ...items.map((i) => i.x + i.width)) * 2
+  const l = pageLayout({ page, width, height: Infinity }, items, { headerBand: 0, footerBand: 0, minBodyChars: minChars, marginGap: 4 })
+  const c = l.columns
+  return c && !l.borrowed ? { left: c[0]!.left, right: c[c.length - 1]!.right } : null
 }
 
 interface Raw {
   page: number
   y: number
   x: number
+  /** Columna, en hojas a dos columnas. */
+  column?: number
   set: Record<string, string>
-  where: MarkerPlace | 'heading'
+  where: FoundPlace
   found: string
   /** Encabezado sin número legible: el nivel toma el valor siguiente al vigente. */
   infer?: string
@@ -139,17 +140,7 @@ export interface Line {
 
 /** Junta los fragmentos de una hoja en líneas (un número en otro cuerpo de letra queda en su línea). */
 export function joinLines(items: TextItem[]): Line[] {
-  const sorted = [...items].sort((a, b) => a.y + a.height / 2 - (b.y + b.height / 2))
-  const groups: TextItem[][] = []
-  for (const it of sorted) {
-    const c = it.y + it.height / 2
-    const g = groups[groups.length - 1]
-    const ref = g?.[0]
-    if (g && ref && Math.abs(c - (ref.y + ref.height / 2)) <= 0.6 * Math.max(ref.height, it.height)) g.push(it)
-    else groups.push([it])
-  }
-  return groups.map((g) => {
-    g.sort((a, b) => a.x - b.x)
+  return groupLines(items).map((g) => {
     let text = ''
     for (const it of g) text += (text && !/\s$/.test(text) && !/^\s/.test(it.str) ? ' ' : '') + it.str
     const x = Math.min(...g.map((i) => i.x))
@@ -159,104 +150,173 @@ export function joinLines(items: TextItem[]): Line[] {
   })
 }
 
-function median(xs: number[]): number {
-  return quantile(xs, 0.5)
+const ALL_PLACES: MarkerPlace[] = ['margin', 'inline', 'lineStart']
+
+/** Expresiones de una marca. Cada una lleva el patrón una sola vez: los grupos con nombre repetidos no valen en todos los motores. */
+interface CompiledMarker {
+  where: MarkerPlace[]
+  margin: RegExp
+  inline: RegExp
+  inlineParen: RegExp
+  startBracket: RegExp
+  startParen: RegExp
+  startBare: RegExp
 }
 
-function findRaw(scheme: Scheme, pages: PageBox[], items: TextItem[], o: Required<DetectOptions>): Raw[] {
-  const markers = (scheme.markers ?? []).map((m) => ({
-    where: m.where ?? (['margin', 'inline', 'lineStart'] as MarkerPlace[]),
-    whole: new RegExp(`^(?:${m.pattern})$`),
-    inline: new RegExp(`\\[\\s*(?:${m.pattern})\\s*\\]`, 'g'),
-    lineStart: new RegExp(`^(?:\\[\\s*(?:${m.pattern})\\s*\\]|\\(\\s*(?:${m.pattern})\\s*\\))`),
+function compileMarkers(scheme: Scheme): CompiledMarker[] {
+  return (scheme.markers ?? []).map((m) => ({
+    where: m.where ?? ALL_PLACES,
+    // En el margen, el tramo entero; se admiten corchetes, paréntesis o punto alrededor: «[327a]», «29.».
+    margin: new RegExp(`^[\\[(]?\\s*(?:${m.pattern})\\s*[\\])]?\\.?$`, 'u'),
+    inline: new RegExp(`\\[\\s*(?:${m.pattern})\\s*\\]`, 'gu'),
+    inlineParen: new RegExp(`\\(\\s*(?:${m.pattern})\\s*\\)`, 'gu'),
+    startBracket: new RegExp(`^\\[\\s*(?:${m.pattern})\\s*\\]`, 'u'),
+    startParen: new RegExp(`^\\(\\s*(?:${m.pattern})\\s*\\)`, 'u'),
+    startBare: new RegExp(`^(?:${m.pattern})(?<acdPunct>[.)])?(?=\\s|$)`, 'u'),
   }))
+}
+
+/** Columna a la que pertenece un tramo y si está en un margen. */
+function placeOf(s: Segment, cols: Column[], gap: number): { column: number; margin: boolean } {
+  const first = cols[0]!
+  const last = cols[cols.length - 1]!
+  if (s.x + s.width <= first.left - gap) return { column: 0, margin: true }
+  if (s.x >= last.right + gap) return { column: cols.length - 1, margin: true }
+  for (let i = 0; i < cols.length; i++) {
+    const c = cols[i]!
+    if (s.x < c.right + gap && s.x + s.width > c.left - gap) return { column: i, margin: false }
+    const next = cols[i + 1]
+    if (next && s.x >= c.right + gap && s.x + s.width <= next.left - gap) {
+      // Entre dos columnas: a la más cercana; a igual distancia, a la de la derecha.
+      const dl = s.x - c.right
+      const dr = next.left - (s.x + s.width)
+      return { column: dl < dr ? i : i + 1, margin: true }
+    }
+  }
+  return { column: 0, margin: false }
+}
+
+function findRaw(scheme: Scheme, layouts: PageLayout[], o: Required<DetectOptions>): Raw[] {
+  const markers = compileMarkers(scheme)
   const headings = (scheme.headings ?? []).map((h) => ({ level: h.level, re: new RegExp(`^(?:${h.pattern})`, 'iu') }))
   const out: Raw[] = []
-  for (const box of pages) {
-    const top = box.height * o.headerBand
-    const bottom = box.height * (1 - o.footerBand)
-    const onPage = items.filter((it) => it.page === box.page && it.y >= top && it.y + it.height <= bottom && it.str.trim())
-    const body = bodyColumn(onPage, o.minBodyChars)
-    if (headings.length && body) out.push(...findHeadings(scheme, headings, box, onPage, body, o))
-    for (const it of onPage) {
-      const original = it.str.trim()
-      const s = fixOcrDigits(original)
-      const y = it.y / box.height
-      const inMargin = body !== null && (it.x + it.width <= body.left - o.marginGap || it.x >= body.right + o.marginGap)
-      if (inMargin) {
-        for (const m of markers) {
-          if (!m.where.includes('margin')) continue
-          const g = m.whole.exec(s)?.groups
-          const set = g && setFrom(scheme, g)
-          if (set) { out.push({ page: box.page, y, x: it.x, set, where: 'margin', found: original }); break }
+  for (const L of layouts) {
+    const box = L.box
+    const cols = L.columns
+    const two = !!cols && cols.length > 1
+    const col = (c: number) => (two ? { column: c } : {})
+    if (headings.length && cols) out.push(...findHeadings(scheme, headings, L, o).map((r) => ({ ...r, ...col(r.column ?? 0) })))
+    for (const line of L.lines) {
+      if (line.furniture) continue
+      const seen = new Set<number>() // columnas cuyo primer tramo de la línea ya se vio
+      for (const seg of line.segments) {
+        const original = seg.text
+        const s = fixOcrDigits(original)
+        const y = seg.y / box.height
+        const place = cols ? placeOf(seg, cols, o.marginGap) : { column: 0, margin: false }
+        if (place.margin) {
+          for (const m of markers) {
+            if (!m.where.includes('margin')) continue
+            const g = m.margin.exec(s)?.groups
+            const set = g && setFrom(scheme, g)
+            if (set) { out.push({ page: box.page, y, x: seg.x, ...col(place.column), set, where: 'margin', found: original }); break }
+          }
+          continue
         }
-        continue
-      }
-      // Al principio de una línea: el fragmento empieza en el borde izquierdo
-      // del cuerpo o en la sangría de párrafo, no a media línea.
-      const atLineStart = body === null || it.x <= body.left + 40
-      let startHit = false
-      if (atLineStart) {
-        for (const m of markers) {
-          if (!m.where.includes('lineStart')) continue
-          const hit = m.lineStart.exec(s)
-          const set = hit?.groups && setFrom(scheme, hit.groups)
-          if (hit && set) {
-            out.push({ page: box.page, y, x: it.x, set, where: 'lineStart', found: original.slice(0, hit[0].length) })
-            startHit = true
-            break
+        // Al principio de una línea: el primer tramo de la columna, que empieza
+        // en el borde izquierdo del cuerpo o en la sangría de párrafo.
+        const c = cols?.[place.column]
+        const firstInColumn = !seen.has(place.column)
+        seen.add(place.column)
+        const atLineStart = firstInColumn && (!c || seg.x <= c.left + Math.max(40, 0.12 * (c.right - c.left)))
+        let startLen = 0
+        if (atLineStart) {
+          for (const m of markers) {
+            const tries: [RegExp][] = []
+            if (m.where.includes('lineStart')) tries.push([m.startBracket], [m.startParen])
+            // Número suelto con punto («29. Ad primum»): solo en letra del cuerpo,
+            // no en las notas, que van en letra menor.
+            if (m.where.includes('lineStartBare') && seg.height >= L.bodyHeight * 0.85) tries.push([m.startBare])
+            for (const [re] of tries) {
+              const hit = re.exec(s)
+              // Suelto, un número solo necesita punto o paréntesis («29.»); con rótulo («§ 3», «n. 29»), no.
+              if (hit && re === m.startBare && !hit.groups?.acdPunct && /^[\d\s]+$/.test(hit[0])) continue
+              const set = hit?.groups && setFrom(scheme, hit.groups)
+              if (hit && set) {
+                out.push({ page: box.page, y, x: seg.x, ...col(place.column), set, where: 'lineStart', found: original.slice(0, hit[0].length) })
+                startLen = hit[0].length
+                break
+              }
+            }
+            if (startLen) break
           }
         }
-      }
-      for (const m of markers) {
-        if (!m.where.includes('inline')) continue
-        for (const hit of s.matchAll(m.inline)) {
-          if (startHit && hit.index === 0) continue // ya contada como inicio de línea
-          const set = hit.groups && setFrom(scheme, hit.groups)
-          // Posición aproximada dentro del fragmento, proporcional a los caracteres.
-          const x = it.x + (it.width * (hit.index ?? 0)) / Math.max(1, s.length)
-          if (set) out.push({ page: box.page, y, x, set, where: 'inline', found: hit[0] })
+        for (const m of markers) {
+          const res: RegExp[] = []
+          if (m.where.includes('inline')) res.push(m.inline)
+          if (m.where.includes('inlineParen')) res.push(m.inlineParen)
+          for (const re of res) {
+            for (const hit of s.matchAll(re)) {
+              if (startLen && hit.index === 0) continue // ya contada como inicio de línea
+              const set = hit.groups && setFrom(scheme, hit.groups)
+              // Posición aproximada dentro del tramo, proporcional a los caracteres.
+              const x = seg.x + (seg.width * (hit.index ?? 0)) / Math.max(1, s.length)
+              if (set) out.push({ page: box.page, y, x, ...col(place.column), set, where: 'inline', found: hit[0] })
+            }
+          }
         }
       }
     }
   }
-  return out.sort((a, b) => a.page - b.page || a.y - b.y || a.x - b.x)
+  return out.sort((a, b) => a.page - b.page || (a.column ?? 0) - (b.column ?? 0) || a.y - b.y || a.x - b.x)
 }
 
 /**
- * Encabezados: líneas cortas, con letra más grande que el cuerpo o centradas,
- * que empiezan con el patrón de un encabezado del esquema.
+ * Encabezados: líneas cortas, con letra más grande que el cuerpo o centradas
+ * (en su columna o en la hoja), que empiezan con el patrón de un encabezado
+ * del esquema.
  */
-function findHeadings(
-  scheme: Scheme,
-  headings: { level: string; re: RegExp }[],
-  box: PageBox,
-  onPage: TextItem[],
-  body: { left: number; right: number },
-  o: Required<DetectOptions>,
-): Raw[] {
+function findHeadings(scheme: Scheme, headings: { level: string; re: RegExp }[], L: PageLayout, o: Required<DetectOptions>): Raw[] {
   const out: Raw[] = []
-  const bodyHeight = median(onPage.filter((it) => it.str.trim().length >= o.minBodyChars).map((it) => it.height))
-  const bodyWidth = body.right - body.left
-  const bodyCenter = (body.left + body.right) / 2
-  for (const line of joinLines(onPage)) {
-    if (line.text.length > 80) continue
-    const big = line.height >= bodyHeight * 1.2
-    const centered = line.width < bodyWidth * 0.7 && Math.abs(line.x + line.width / 2 - bodyCenter) < bodyWidth * 0.1
-    if (!big && !centered) continue
-    for (const h of headings) {
-      const hit = h.re.exec(line.text)
-      if (!hit) continue
-      const value = hit.groups?.[h.level]
-      const set = value === undefined ? {} : setFrom(scheme, { [h.level]: value })
-      // Una palabra que no es un número («Libro de los muertos») no es encabezado.
-      if (value !== undefined && !set && /^\p{L}+$/u.test(value)) continue
-      // Un número ilegible no descarta el encabezado: se infiere el siguiente.
-      out.push({
-        page: box.page, y: line.y / box.height, x: line.x, set: set ?? {}, where: 'heading', found: hit[0].trim(),
-        ...(set && Object.keys(set).length ? {} : { infer: h.level }),
-      })
-      break
+  const cols = L.columns!
+  const whole: Column = { left: cols[0]!.left, right: cols[cols.length - 1]!.right }
+  for (const line of L.lines) {
+    if (line.furniture) continue
+    // Cada columna por separado; un encabezado que cruza las dos va con la primera.
+    const groups = new Map<number, Segment[]>()
+    for (const seg of line.segments) {
+      const p = placeOf(seg, cols, o.marginGap)
+      if (p.margin) continue
+      let g = groups.get(p.column)
+      if (!g) groups.set(p.column, (g = []))
+      g.push(seg)
+    }
+    for (const [column, segs] of groups) {
+      const text = segs.map((s) => s.text).join(' ').trim()
+      if (text.length > 80) continue
+      const x = Math.min(...segs.map((s) => s.x))
+      const width = Math.max(...segs.map((s) => s.x + s.width)) - x
+      const height = Math.max(...segs.map((s) => s.height))
+      const big = height >= L.bodyHeight * 1.2
+      const centeredIn = (c: Column) => {
+        const w = c.right - c.left
+        return width < w * 0.7 && Math.abs(x + width / 2 - (c.left + c.right) / 2) < w * 0.1
+      }
+      if (!big && !centeredIn(cols[column]!) && !centeredIn(whole)) continue
+      for (const h of headings) {
+        const hit = h.re.exec(text)
+        if (!hit) continue
+        const value = hit.groups?.[h.level]
+        const set = value === undefined ? {} : setFrom(scheme, { [h.level]: value })
+        // Una palabra que no es un número («Libro de los muertos») no es encabezado.
+        if (value !== undefined && !set && /^\p{L}+$/u.test(value)) continue
+        // Un número ilegible no descarta el encabezado: se infiere el siguiente.
+        out.push({
+          page: L.box.page, y: line.y / L.box.height, x, column, set: set ?? {}, where: 'heading', found: hit[0].trim(),
+          ...(set && Object.keys(set).length ? {} : { infer: h.level }),
+        })
+        break
+      }
     }
   }
   return out
@@ -272,19 +332,25 @@ function cmpKey(a: number[], b: number[]): number {
   return 0
 }
 
-/** Índices de la subsecuencia estrictamente creciente más larga. */
+/** Índices de la subsecuencia estrictamente creciente más larga (n·log n: un PDF largo da miles de marcas). */
 function longestIncreasing(keys: number[][]): Set<number> {
-  const len = keys.map(() => 1)
+  const tails: number[] = [] // tails[k]: índice del menor final de una cadena de largo k + 1
   const prev = keys.map(() => -1)
   for (let i = 0; i < keys.length; i++) {
-    for (let j = 0; j < i; j++) {
-      if (cmpKey(keys[j]!, keys[i]!) < 0 && len[j]! + 1 > len[i]!) { len[i] = len[j]! + 1; prev[i] = j }
+    let lo = 0
+    let hi = tails.length
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1
+      if (cmpKey(keys[tails[mid]!]!, keys[i]!) < 0) lo = mid + 1
+      else hi = mid
     }
+    // A igual valor, se queda la primera marca: la repetida es la sospechosa.
+    if (lo < tails.length && cmpKey(keys[tails[lo]!]!, keys[i]!) === 0) continue
+    if (lo > 0) prev[i] = tails[lo - 1]!
+    tails[lo] = i
   }
-  let best = -1
-  for (let i = 0; i < keys.length; i++) if (best < 0 || len[i]! > len[best]!) best = i
   const chain = new Set<number>()
-  for (let i = best; i >= 0; i = prev[i]!) chain.add(i)
+  for (let i = tails.length ? tails[tails.length - 1]! : -1; i >= 0; i = prev[i]!) chain.add(i)
   return chain
 }
 
@@ -307,6 +373,46 @@ function step(scheme: Scheme, a: Ref, b: Ref): number {
   return lowerFresh ? diff : diff + 1
 }
 
+/** Qué pasó en una detección, para explicar por qué no salió nada. */
+export interface DetectReport {
+  /** Hojas del PDF. */
+  pages: number
+  /** Hojas con texto (las demás son imágenes sin OCR). */
+  pagesWithText: number
+  /** Hojas a dos columnas. */
+  twoColumnPages: number
+  /** Marcas del esquema encontradas en todo el PDF, antes de filtrar. */
+  found: number
+  /** De ellas, las que quedan fuera del texto (antes de la primera ancla o tras un ancla de fin). */
+  outsideText: number
+  ok: number
+  suspicious: number
+  /**
+   * Causa probable si no hay propuestas seguras:
+   * - `no-text`: el PDF no tiene texto (escaneado sin OCR).
+   * - `no-marks`: no hay marcas de este esquema (¿otro esquema? ver `otherSchemes`).
+   * - `outside-text`: hay marcas, pero todas fuera del texto marcado.
+   * - `all-suspicious`: hay marcas, pero ninguna forma una secuencia creíble.
+   */
+  problem?: 'no-text' | 'no-marks' | 'outside-text' | 'all-suspicious'
+  /** Explicación en castellano, para mostrarla tal cual. */
+  message?: string
+  /** Con `no-marks`: otros esquemas del mapa que sí encuentran marcas, el mejor primero. */
+  otherSchemes?: { id: string; name: string; found: number }[]
+}
+
+/** Texto de las hojas preparado para detectar varias veces (con otro esquema, tras aceptar). */
+export interface PreparedText {
+  layouts: PageLayout[]
+  options: Required<DetectOptions>
+}
+
+/** Analiza la disposición de las hojas una vez; `detect` acepta el resultado en lugar de hojas y fragmentos. */
+export function prepareText(pages: PageBox[], items: TextItem[], options: DetectOptions = {}): PreparedText {
+  const o = { ...DEFAULTS, ...options }
+  return { layouts: layoutPages(pages, items, o), options: o }
+}
+
 /**
  * Detecta marcas del esquema y las devuelve como anclas propuestas, en orden
  * de lectura. Las anclas ya presentes en el mapa se toman como ciertas: una
@@ -317,25 +423,83 @@ function step(scheme: Scheme, a: Ref, b: Ref): number {
 export function detect(
   map: Pick<CanonMap, 'schemes' | 'anchors'>,
   schemeId: string,
-  pages: PageBox[],
-  items: TextItem[],
+  pages: PageBox[] | PreparedText,
+  items: TextItem[] = [],
   options: DetectOptions = {},
 ): Candidate[] {
+  return detectWithReport(map, schemeId, pages, items, options).candidates
+}
+
+/** Como `detect`, y además un informe de lo que encontró y, si no salió nada, por qué. */
+export function detectWithReport(
+  map: Pick<CanonMap, 'schemes' | 'anchors'>,
+  schemeId: string,
+  pages: PageBox[] | PreparedText,
+  items: TextItem[] = [],
+  options: DetectOptions = {},
+): { candidates: Candidate[]; report: DetectReport } {
+  const prepared = Array.isArray(pages) ? prepareText(pages, items, options) : pages
+  const o = Array.isArray(pages) ? prepared.options : { ...prepared.options, ...options }
   const scheme = getScheme(map, schemeId)
-  const o = { ...DEFAULTS, ...options }
   const fixed = anchorsOf(map, schemeId)
+  const all = findRaw(scheme, prepared.layouts, o)
+  const candidates = sequence(map, scheme, fixed, all, o)
+  const L = prepared.layouts
+  const ok = candidates.filter((c) => c.status === 'ok').length
+  const report: DetectReport = {
+    pages: L.length,
+    pagesWithText: L.filter((l) => l.textItems > 0).length,
+    twoColumnPages: L.filter((l) => (l.columns?.length ?? 0) > 1).length,
+    found: all.length,
+    outsideText: o.wholeDocument ? 0 : all.filter((r) => !inText(fixed, r)).length,
+    ok,
+    suspicious: candidates.length - ok,
+  }
+  if (ok === 0) {
+    if (report.pagesWithText === 0) {
+      report.problem = 'no-text'
+      report.message = 'El PDF no tiene texto: es una imagen escaneada sin OCR. Pásalo por un OCR (o marca las anclas a mano).'
+    } else if (report.found === 0) {
+      report.problem = 'no-marks'
+      const others = map.schemes.filter((x) => x.id !== schemeId)
+        .map((x) => ({ id: x.id, name: x.name, found: sequence(map, x, [], findRaw(x, L, o), { ...o, wholeDocument: true }).filter((c) => c.status === 'ok').length }))
+        .filter((x) => x.found >= 3)
+        .sort((a, b) => b.found - a.found)
+      if (others.length) report.otherSchemes = others
+      report.message = `No encontré marcas de «${scheme.name}» en el PDF.` + (others[0] ? ` Con «${others[0].name}» encuentro ${others[0].found}: ¿es ese el esquema?` : ' Marca las anclas a mano.')
+    } else if (report.outsideText === report.found) {
+      report.problem = 'outside-text'
+      report.message = `Encontré ${report.found} marcas, pero todas fuera del texto: antes de la primera ancla o después de un fin del texto. Revisa dónde marcaste el comienzo.`
+    } else {
+      report.problem = 'all-suspicious'
+      report.message = `Encontré ${report.found} marcas, pero ninguna sigue una secuencia creíble con las anclas del mapa. Revisa las anclas a mano o marca una al comienzo del texto.`
+    }
+  }
+  return { candidates, report }
+}
+
+/** De las marcas encontradas a las propuestas: secuencia, sospechas y correcciones. */
+function sequence(
+  map: Pick<CanonMap, 'schemes' | 'anchors'>,
+  scheme: Scheme,
+  fixed: Anchor[],
+  all: Raw[],
+  o: Required<DetectOptions>,
+): Candidate[] {
+  const schemeId = scheme.id
+  // Copia: los encabezados sin número reciben su valor al recorrerlos.
   // Una marca en la misma línea que un ancla del mapa sobre el mismo nivel ya
   // está resuelta: el ancla dice lo mismo, o alguien la corrigió (el ancla
   // manual suele quedar un poco más arriba o más abajo que la marca impresa).
-  const fixedRefs = fixed.map((a) => ({ a, ref: refAt(map, schemeId, a) }))
-  const raw = findRaw(scheme, pages, items, o).filter((r) => !fixed.some((a) =>
-    a.page === r.page && Math.abs(a.y - r.y) < 0.025 && Object.keys(r.set).some((k) => k in a.set)))
+  const raw = all.map((r) => ({ ...r })).filter((r) => !fixed.some((a) =>
+    a.page === r.page && (a.column ?? 0) === (r.column ?? 0) && Math.abs(a.y - r.y) < SAME_LINE && Object.keys(r.set).some((k) => k in a.set)))
     .filter((r) => o.wholeDocument || inText(fixed, r))
+  const fixedRefs = fixed.map((a) => ({ a, ref: refAt(map, schemeId, a) }))
 
   // Recorrido en orden con las anclas fijas intercaladas: referencia tentativa de cada marca.
   type Ev = { fixed: Anchor } | { raw: Raw; idx: number }
   const events: Ev[] = [...fixed.map((a) => ({ fixed: a })), ...raw.map((r, idx) => ({ raw: r, idx }))]
-  const posOf = (e: Ev) => ('fixed' in e ? e.fixed : { page: e.raw.page, y: e.raw.y })
+  const posOf = (e: Ev): Position => ('fixed' in e ? e.fixed : { page: e.raw.page, y: e.raw.y, ...(e.raw.column !== undefined ? { column: e.raw.column } : {}) })
   events.sort((a, b) => comparePos(posOf(a), posOf(b)) || ('fixed' in a ? -1 : 0) - ('fixed' in b ? -1 : 0))
 
   // Segmentos entre anclas fijas; dentro de cada uno, la cadena creciente más larga.
@@ -373,15 +537,22 @@ export function detect(
       const k = key(scheme, t.ref)
       return (!low || cmpKey(k, low) > 0) && (!high || cmpKey(k, high) < 0)
     })
-    const chain = longestIncreasing(inside.map((t) => key(scheme, t.ref)))
-    // Una marca de la cadena muy lejos de la anterior está aislada: sospechosa.
+    const chainSet = longestIncreasing(inside.map((t) => key(scheme, t.ref)))
+    const chain = inside.filter((_, i) => chainSet.has(i))
+    // Una marca de la cadena muy lejos de la anterior está aislada: sospechosa
+    // (una letra suelta en las notas, cien hojas después del texto). Pero si
+    // la siguen otras marcas cercanas, es que el texto sigue tras un hueco
+    // (láminas, hojas sin OCR) y se acepta.
     let lastPage = s > 0 ? fixedPages[s - 1]! : null
-    inside.forEach((t, i) => {
-      if (!chain.has(i)) return
-      const page = raw[t.idx]!.page
-      if (lastPage !== null && page - lastPage > o.maxPageGap && raw[t.idx]!.where !== 'heading') return
+    chain.forEach((t, i) => {
+      const r = raw[t.idx]!
+      if (lastPage !== null && r.page - lastPage > o.maxPageGap && r.where !== 'heading') {
+        const next = chain.slice(i + 1, i + 3).map((x) => raw[x.idx]!.page)
+        const resumes = next.length === 2 && next[1]! - r.page <= o.maxPageGap
+        if (!resumes) return
+      }
       accepted.add(t.idx)
-      lastPage = page
+      lastPage = r.page
     })
   })
   const considered = new Set(tentative.flat().map((t) => t.idx))
@@ -404,7 +575,7 @@ export function detect(
       state = ref
     }
     out.push({
-      scheme: schemeId, page: r.page, y: r.y, set: r.set, origin: 'detected',
+      scheme: schemeId, page: r.page, y: r.y, ...(r.column !== undefined ? { column: r.column } : {}), set: r.set, origin: 'detected',
       confidence: Math.round(confidence * 100) / 100,
       status: ok ? 'ok' : 'suspicious', where: r.where, found: r.found, ref, text: formatRef(scheme, ref),
     })
@@ -422,6 +593,20 @@ export function detect(
     if (fix) c.correction = fix
   })
   return out
+}
+
+/**
+ * Esquema más probable para un PDF entre los dados: el que más marcas en
+ * secuencia encuentra. Útil cuando no sale nada porque el esquema elegido no
+ * es el de la obra.
+ */
+export function guessScheme(schemes: Scheme[], pages: PageBox[] | PreparedText, items: TextItem[] = []): { id: string; name: string; found: number }[] {
+  const prepared = Array.isArray(pages) ? prepareText(pages, items) : pages
+  const o = { ...prepared.options, wholeDocument: true }
+  const map = { schemes, anchors: [] }
+  return schemes
+    .map((s) => ({ id: s.id, name: s.name, found: sequence(map, s, [], findRaw(s, prepared.layouts, o), o).filter((c) => c.status === 'ok').length }))
+    .sort((a, b) => b.found - a.found)
 }
 
 /**
@@ -457,7 +642,7 @@ function inText(fixed: Anchor[], r: Raw): boolean {
   if (fixed.length === 0) return true
   let last: Anchor | null = null
   for (const a of fixed) {
-    if (comparePos(a, { page: r.page, y: r.y }) <= 0) last = a
+    if (comparePos(a, { page: r.page, y: r.y, ...(r.column !== undefined ? { column: r.column } : {}) }) <= 0) last = a
     else break
   }
   return last !== null && !last.stop
@@ -472,11 +657,19 @@ function inferNext(scheme: Scheme, state: Ref, levelKey: string): Record<string,
   return v ? { [levelKey]: v } : {}
 }
 
-/** Añade al mapa los candidatos aceptados, como anclas detectadas. */
+/**
+ * Añade al mapa los candidatos aceptados, como anclas detectadas. Los que caen
+ * en la misma línea que un ancla a mano sobre el mismo nivel no entran: lo
+ * marcado a mano manda.
+ */
 export function acceptCandidates<M extends Pick<CanonMap, 'anchors'>>(map: M, candidates: Candidate[]): M {
-  const anchors: Anchor[] = candidates.map((c, i) => ({
-    id: `d${c.page}-${Math.round(c.y * 1000)}-${i}`,
-    scheme: c.scheme, page: c.page, y: c.y, set: c.set, origin: 'detected', confidence: c.confidence,
-  }))
+  const stamp = Date.now().toString(36)
+  const anchors: Anchor[] = candidates
+    .filter((c) => !map.anchors.some((a) => a.origin === 'manual' && a.scheme === c.scheme && shadows(a, c)))
+    .map((c, i) => ({
+      id: `d${stamp}-${c.page}-${Math.round(c.y * 1000)}-${i}`,
+      scheme: c.scheme, page: c.page, y: c.y, ...(c.column !== undefined ? { column: c.column } : {}),
+      set: c.set, origin: 'detected', confidence: c.confidence,
+    }))
   return { ...map, anchors: [...map.anchors, ...anchors] }
 }

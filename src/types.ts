@@ -55,11 +55,17 @@ export interface Marker {
    * - `lineStart`: entre corchetes o paréntesis al principio de una línea
    *   («(29) Ad primum…»). Los paréntesis solo cuentan ahí: a media línea
    *   suelen ser otra cosa.
+   *
+   * Y solo si se piden (no van en el valor por omisión):
+   * - `inlineParen`: entre paréntesis en cualquier punto del texto. Para
+   *   marcas inconfundibles como «(1094a5)» o «(327a)».
+   * - `lineStartBare`: suelto con punto o paréntesis de cierre al principio
+   *   de una línea, en letra del cuerpo: «29. Ad primum», «43) …».
    */
   where?: MarkerPlace[]
 }
 
-export type MarkerPlace = 'margin' | 'inline' | 'lineStart'
+export type MarkerPlace = 'margin' | 'inline' | 'lineStart' | 'inlineParen' | 'lineStartBare'
 
 /**
  * Encabezado que abre una división de la obra: «[Question 2», «QUAESTIO II»,
@@ -76,6 +82,13 @@ export interface Heading {
 export interface Scheme {
   id: string
   name: string
+  /**
+   * Versión del esquema, para cuando se descarguen por separado: un mapa
+   * guarda el esquema con el que se hizo, y así se sabe si hay uno más nuevo.
+   */
+  version?: string
+  /** Para qué obras sirve, en una línea. */
+  description?: string
   levels: Level[]
   markers?: Marker[]
   headings?: Heading[]

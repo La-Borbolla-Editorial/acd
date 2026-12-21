@@ -1,0 +1,62 @@
+{
+  "id": "stephanus",
+  "name": "Platón, Stephanus",
+  "version": "1",
+  "description": "Platón, paginación de Stephanus: «327a», con línea opcional (Burnet), «327a3», y libro opcional, «II, 368a». La página no se reinicia con el libro.",
+  "levels": [
+    {
+      "key": "book",
+      "values": "ROMAN"
+    },
+    {
+      "key": "page",
+      "values": "arabic",
+      "resetOn": null,
+      "sep": ", "
+    },
+    {
+      "key": "sect",
+      "values": [
+        "a",
+        "b",
+        "c",
+        "d",
+        "e"
+      ],
+      "sep": ""
+    },
+    {
+      "key": "line",
+      "values": "arabic",
+      "sep": "",
+      "interpolate": true
+    }
+  ],
+  "markers": [
+    {
+      "pattern": "(?<page>\\d{1,3})\\s*(?<sect>[a-e])",
+      "where": [
+        "margin",
+        "inline",
+        "lineStart",
+        "inlineParen"
+      ]
+    },
+    {
+      "pattern": "(?<sect>[a-e])",
+      "where": [
+        "margin"
+      ]
+    }
+  ],
+  "headings": [
+    {
+      "level": "book",
+      "pattern": "(?:Libro|Book|Liber)\\s+(?<book>[\\dlI|!]{1,3}\\b|[IVXLivxl]{1,6}\\b|\\p{L}+)"
+    },
+    {
+      "level": "book",
+      "pattern": "(?<book>[IVX]{1,4})\\.?\\s*$"
+    }
+  ]
+}

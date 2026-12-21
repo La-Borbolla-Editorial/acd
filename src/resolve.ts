@@ -8,11 +8,31 @@ export function comparePos(a: Position, b: Position): number {
   return a.page - b.page || (a.column ?? 0) - (b.column ?? 0) || a.y - b.y
 }
 
-/** Anclas de un esquema en orden de lectura (estable: a igual posición, el orden en que se añadieron). */
+/** Distancia (en altura relativa de la hoja) por debajo de la cual dos anclas están en la misma línea. */
+export const SAME_LINE = 0.025
+
+/**
+ * ¿El ancla a mano `manual` tapa a la detectada `other`? Sí si están en la
+ * misma línea (misma hoja y columna) y fijan algún nivel en común, o si la
+ * manual es un fin del texto. Lo marcado a mano manda sobre lo detectado.
+ */
+export function shadows(manual: Anchor, other: Position & { set: Record<string, string> }): boolean {
+  if (manual.page !== other.page || (manual.column ?? 0) !== (other.column ?? 0)) return false
+  if (Math.abs(manual.y - other.y) >= SAME_LINE) return false
+  return !!manual.stop || Object.keys(other.set).some((k) => k in manual.set)
+}
+
+/**
+ * Anclas de un esquema en orden de lectura (estable: a igual posición, el
+ * orden en que se añadieron). Las detectadas que tapa un ancla a mano no
+ * cuentan.
+ */
 export function anchorsOf(map: Pick<CanonMap, 'anchors'>, schemeId: string): Anchor[] {
-  return map.anchors
+  const mine = map.anchors.filter((a) => a.scheme === schemeId)
+  const manual = mine.filter((a) => a.origin === 'manual')
+  return mine
     .map((a, i) => ({ a, i }))
-    .filter(({ a }) => a.scheme === schemeId)
+    .filter(({ a }) => a.origin === 'manual' || !manual.some((m) => shadows(m, a)))
     .sort((x, y) => comparePos(x.a, y.a) || x.i - y.i)
     .map(({ a }) => a)
 }
